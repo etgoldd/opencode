@@ -14,6 +14,7 @@ export type OpenAIOptionsInput = Omit<Options, "serviceTier"> & {
   readonly reasoningMode?: ReasoningMode
   readonly reasoningContext?: ReasoningContext
   readonly serviceTier?: OpenAIServiceTier
+  readonly backgroundCompletionWindow?: "2h" | "8h" | false
   readonly [key: string]: unknown
 }
 

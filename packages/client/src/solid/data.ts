@@ -1942,6 +1942,7 @@ export function createData(config: CreateDataInput) {
         title?: string
         agent?: string
         model?: ModelRef
+        metadata?: SessionInfo["metadata"]
         location?: LocationRef
         projectID?: string
       }) {
@@ -1958,6 +1959,7 @@ export function createData(config: CreateDataInput) {
             projectID: projectID ?? store.location[locationKey(location)]?.info?.project.id ?? "",
             agent: payload.agent,
             model: payload.model,
+            metadata: payload.metadata,
             cost: 0,
             tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
             time: { created: now, updated: now },

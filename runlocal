@@ -1,0 +1,30 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+
+key_file="../APIKEY"
+if [[ ${1:-} == --set-key || ( -z ${OPENAI_API_KEY:-} && ! -s $key_file && -t 0 ) ]]; then
+  read -rs -p "OpenAI API key (saved locally, Enter to skip): " key
+  printf '\n' >&2
+  if [[ -n $key ]]; then
+    (
+      umask 077
+      mkdir -p "$(dirname "$key_file")"
+      printf '%s\n' "$key" > "$key_file"
+      chmod 600 "$key_file"
+    )
+    OPENAI_API_KEY=$key
+  fi
+  unset key
+fi
+
+if [[ -z ${OPENAI_API_KEY:-} && -s $key_file ]]; then
+  OPENAI_API_KEY=$(<"$key_file")
+fi
+if [[ -z ${OPENAI_API_KEY:-} ]]; then
+  echo "Missing OpenAI API key. Run ./runlocal --set-key." >&2
+  exit 1
+fi
+export OPENAI_API_KEY
+
+exec npx -y bun@1.4.4 dev --standalone "$PWD"

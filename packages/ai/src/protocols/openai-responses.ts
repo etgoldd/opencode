@@ -16,6 +16,7 @@ import { OpenResponsesChannel } from "./open-responses-channel.js"
 import { ResponsesCompaction } from "./utils/responses-compaction.js"
 import { ResponsesCheckpoint } from "./utils/responses-checkpoint.js"
 import * as Cache from "./utils/cache.js"
+import { discountedBackground } from "./openai-background.js"
 import { OpenAIFreeform } from "./openai-freeform.js"
 
 const ADAPTER = "openai-responses"
@@ -379,12 +380,14 @@ export const protocol = Protocol.make({
 
 export const httpTransport = HttpTransport.sseJson.with<OpenAIResponsesBody>()
 export const channelTransport = OpenResponsesChannel.transport<OpenAIResponsesBody>
-export const transport = channelTransport({
-  id: ADAPTER,
-  name: NAME,
-  rotateAfterMs: WEBSOCKET_ROTATE_AFTER_MS,
-  headers: (headers) => Headers.set(headers, "openai-beta", headers["openai-beta"] ?? WEBSOCKET_PROTOCOL_HEADER),
-})
+export const transport = discountedBackground(
+  channelTransport({
+    id: ADAPTER,
+    name: NAME,
+    rotateAfterMs: WEBSOCKET_ROTATE_AFTER_MS,
+    headers: (headers) => Headers.set(headers, "openai-beta", headers["openai-beta"] ?? WEBSOCKET_PROTOCOL_HEADER),
+  }),
+)
 
 const compact = {
   endpoint: ResponsesCompaction.make(adapter, (request) => {

@@ -2274,7 +2274,16 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
   )
   const messages = createMemo(() => data.session.message.list(ctx.sessionID))
   const turn = () => ({ index: ctx.messageIndex(props.message.id), legacy: ctx.legacyTurns() })
-  const duration = createMemo(() => SessionTurn.duration(messages(), props.message, turn()))
+  const duration = createMemo(() => {
+    const window = props.message.native?.backgroundCompletionWindow
+    const time = props.message.time
+    if (time.completed !== undefined && (window === "2h" || window === "8h")) {
+      const end = time.firstToken ?? time.streamed ?? time.completed
+      return `Waited ${Locale.waitTime(end - SessionTurn.started(messages(), props.message, turn()))}`
+    }
+    const elapsed = SessionTurn.duration(messages(), props.message, turn())
+    if (elapsed && (ctx.terminal.width < 28 || ctx.terminal.width >= 36)) return Locale.duration(elapsed)
+  })
   const tokensPerSecond = createMemo(() => SessionTurn.tokensPerSecond(messages(), props.message, turn()))
   const interrupted = createMemo(() => props.message.error?.message === "Step interrupted")
   const freeLimit = createMemo(() => props.message.error?.type === "provider.free-limit")
@@ -2304,8 +2313,8 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
           <Show when={ctx.terminal.width >= 28}>
             <span style={{ fg: theme.text.muted }}> · {model()}</span>
           </Show>
-          <Show when={duration() && (ctx.terminal.width < 28 || ctx.terminal.width >= 36)}>
-            <span style={{ fg: theme.text.muted }}> · {Locale.duration(duration())}</span>
+          <Show when={duration()}>
+            <span style={{ fg: theme.text.muted }}> · {duration()}</span>
           </Show>
           <Show when={config.data.session.tps && tokensPerSecond()}>
             {(value) => <span style={{ fg: theme.text.muted }}> · {value().toFixed(1)} tok/s</span>}

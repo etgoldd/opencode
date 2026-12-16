@@ -131,6 +131,7 @@ export const Definitions = {
   "session.background": keybind("ctrl+b", "Background blocking session tools"),
   "session.compact": keybind("<leader>c", "Compact the session"),
   "session.aside": keybind("none", "Ask a side question"),
+  "session.discount": keybind("none", "Set OpenAI discounted background processing"),
   "session.cd": keybind("none", "Change working directory"),
   "session.queued_prompts": keybind("<leader>q", "Manage queued prompts"),
   "queued_prompt.undo": keybind("ctrl+u", "Undo queued prompt"),

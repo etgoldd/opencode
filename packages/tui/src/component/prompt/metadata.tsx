@@ -10,6 +10,7 @@ export function PromptMetadataRow(props: {
   agent?: string
   auto: boolean
   model: string
+  discount?: string
   provider: string
   variant?: string
   /** What the workspace's limits leave for the model, once it is running low. */
@@ -32,6 +33,7 @@ export function PromptMetadataRow(props: {
       agent: props.agent ?? "",
       auto: props.auto,
       model: props.model,
+      discount: props.discount,
       provider: props.provider,
       variant: props.variant,
       limit: props.limit?.text,
@@ -72,6 +74,14 @@ export function PromptMetadataRow(props: {
               fg={fade(props.muted ? theme.text.muted : theme.text.base, props.modelAlpha)}
             >
               {layout().model}
+              <Show when={layout().discount}>
+                {(label) => (
+                  <>
+                    {" "}
+                    (<strong>{label()}</strong>)
+                  </>
+                )}
+              </Show>
             </text>
             <Show when={layout().provider}>
               {(provider) => (
@@ -123,6 +133,7 @@ type Layout = {
   agent?: string
   auto?: boolean
   model: string
+  discount?: string
   provider?: string
   variant?: string
   limit?: string
@@ -134,6 +145,7 @@ function promptMetadataLayout(input: {
   agent: string
   auto?: boolean
   model: string
+  discount?: string
   provider: string
   variant?: string
   limit?: string
@@ -141,7 +153,7 @@ function promptMetadataLayout(input: {
   const agent = input.terminalWidth < 44 ? undefined : input.agent
   const provider = input.terminalWidth < 44 ? "" : input.provider
   const limit = input.limit
-  const selection = { variant: input.variant, limit }
+  const selection = { variant: input.variant, limit, discount: input.discount && `Discounted-${input.discount}` }
   const candidates: Layout[] = [
     { agent, auto: input.auto, model: input.model, provider, ...selection },
     { agent, model: input.model, provider, ...selection },
@@ -152,12 +164,12 @@ function promptMetadataLayout(input: {
 
   const prefix = agent ? `${agent} · ` : ""
   const suffix = `${input.variant ? ` · ${input.variant}` : ""}${limit ? `  ${limit}` : ""}`
+  const room = input.width - stringWidth(prefix) - stringWidth(suffix)
+  if (selection.discount && room < stringWidth(selection.discount) + 12) selection.discount = `Disc-${input.discount}`
+  const width = room - (selection.discount ? stringWidth(selection.discount) + 3 : 0)
   return {
     agent,
-    model: Locale.truncateWidth(
-      input.model,
-      Math.max(9, input.width - stringWidth(prefix) - stringWidth(suffix)),
-    ).replace(/\s+…$/, "…"),
+    model: Locale.truncateWidth(input.model, Math.max(9, width)).replace(/\s+…$/, "…"),
     ...selection,
   }
 }
@@ -167,6 +179,7 @@ function text(input: Layout) {
     ...(input.agent ? [input.agent] : []),
     ...(input.auto ? ["auto"] : []),
     ...(input.model ? [...(input.agent ? ["·"] : []), input.model] : []),
+    ...(input.discount ? [`(${input.discount})`] : []),
     ...(input.provider ? [input.provider] : []),
     ...(input.variant ? ["·", input.variant] : []),
     ...(input.limit ? [` ${input.limit}`] : []),

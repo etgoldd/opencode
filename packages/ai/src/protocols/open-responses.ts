@@ -398,6 +398,7 @@ export interface ParserState {
   readonly completedCompactions: ReadonlySet<string>
   readonly id: string
   readonly name: string
+  readonly backgroundCompletionWindow?: string
   readonly metadataKey: string
   readonly tools: ToolStream.State<string>
   readonly custom: ReadonlyMap<string, OpenAIFreeform.Custom>
@@ -1424,6 +1425,7 @@ const onResponseFinish = Effect.fnUntraced(function* (state: ParserState, event:
         ? nativeMetadata(current, {
             responseId: event.response.id,
             serviceTier: event.response.service_tier,
+            ...(current.backgroundCompletionWindow ? { backgroundCompletionWindow: current.backgroundCompletionWindow } : {}),
           })
         : undefined,
   })
@@ -1557,6 +1559,11 @@ export const initial = (request: LLMRequest, adapter: ProviderAdapter = BASE_ADA
   id: adapter.id,
   name: adapter.name,
   metadataKey: metadataKey(request.model),
+  backgroundCompletionWindow:
+    adapter.id === "openai-responses" &&
+    (request.native?.backgroundCompletionWindow === "2h" || request.native?.backgroundCompletionWindow === "8h")
+      ? request.native.backgroundCompletionWindow
+      : undefined,
   hasFunctionCall: false,
   tools: ToolStream.empty<string>(),
   custom: OpenAIFreeform.tools(request),

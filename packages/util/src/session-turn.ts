@@ -27,10 +27,15 @@ export interface Options {
 /** Milliseconds from the prompt that started the turn until `message` completed, or 0 while it runs. */
 export function duration(messages: readonly Message[], message: Message, options: Options = {}) {
   if (message.time.completed === undefined) return 0
+  return Math.max(0, message.time.completed - started(messages, message, options))
+}
+
+/** Start of the current turn, shared by live and completed timers. */
+export function started(messages: readonly Message[], message: Message, options: Options = {}) {
   const index = options.index ?? messages.findIndex((item) => item.id === message.id)
   const input =
     messages[inputIndex(messages, index === -1 ? messages.length : index, options.legacy ?? legacy(messages))]
-  return Math.max(0, message.time.completed - (input?.time.created ?? message.time.created))
+  return input?.time.created ?? message.time.created
 }
 
 /**

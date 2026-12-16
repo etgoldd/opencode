@@ -28,6 +28,13 @@ export function number(num: number): string {
 
 export { duration } from "@opencode/util/duration"
 
+export function waitTime(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  return [hours && `${hours}h`, (hours || minutes) && `${minutes % 60}m`, `${seconds % 60}s`].filter(Boolean).join(" ")
+}
+
 export function truncate(str: string, len: number): string {
   if (str.length <= len) return str
   return str.slice(0, len - 1) + "…"

@@ -494,6 +494,10 @@ export const layer = Layer.effect(
         entries.filter(([k]) => Object.hasOwn(GenerationOptions.fields, k)),
       ) as GenerationOptionsFields
       const native = Object.fromEntries(entries.filter(([k]) => !Object.hasOwn(GenerationOptions.fields, k)))
+      // Explicit false overrides a window inherited from provider or model settings.
+      const discount = session.metadata?.["openai.backgroundCompletionWindow"]
+      if (model.ref.providerID === "openai" && (discount === false || discount === "2h" || discount === "8h"))
+        native.backgroundCompletionWindow = discount
       const affinity = SessionAffinity.get(session)
       const base = ai.request({
         model: model.model,

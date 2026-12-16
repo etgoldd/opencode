@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { AssistantMessage, LanguageModel, Message, ReasoningPart, TextPart, ToolDefinition } from "@opencode/ai/effect"
+import { openai } from "@opencode/ai/providers/openai"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
@@ -408,3 +409,28 @@ describe("SessionModelRequest HTTP hooks", () => {
     }),
   )
 })
+
+it.effect("applies the session discount override over OpenAI model settings", () =>
+  Effect.gen(function* () {
+    const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+    const configured = SessionRunnerModel.resolved(
+      openai({ apiKey: "fake", baseURL: "https://api.openai.test/v1", backgroundCompletionWindow: "2h" }).model("gpt-6.1-terra"),
+      model,
+    )
+    for (const mode of [false, "2h", "8h", undefined] as const) {
+      const prepared = yield* requests.primary({
+        session: Session.Info.make({
+          ...session,
+          metadata: mode === undefined ? {} : { "openai.backgroundCompletionWindow": mode },
+        }),
+        agent: Agent.ID.make("build"),
+        model: configured,
+        system: [],
+        messages: [Message.user("Hello")],
+        tools: { definitions: [], execute: () => Effect.die("unused") },
+      })
+      expect(prepared.request.native?.backgroundCompletionWindow).toBe(mode)
+      expect(prepared.request.model.options?.native?.backgroundCompletionWindow).toBe("2h")
+    }
+  }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+)

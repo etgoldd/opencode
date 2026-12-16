@@ -406,6 +406,40 @@ const asset = Media.url("https://files.example.com/report.pdf", {
 await ai.write(asset, "./report.pdf") // also ai.bytes(asset), ai.base64(asset), ai.dataUrl(asset), ai.chunks(asset), ai.materialize(asset)
 ```
 
+### OpenAI discounted background processing
+
+For a [supported OpenAI Responses model](https://developers.openai.com/api/docs/guides/background),
+set `backgroundCompletionWindow` to `"2h"` or `"8h"`. Use an OpenAI API key. In OpenCode, merge this
+example into `opencode.json` and select `openai/gpt-6.1-terra`.
+
+```json
+{
+  "providers": {
+    "openai": {
+      "models": {
+        "gpt-6.1-terra": {
+          "settings": { "backgroundCompletionWindow": "2h" }
+        }
+      }
+    }
+  }
+}
+```
+
+OpenCode selects Standard processing, submits over HTTP and polls automatically. Each model call,
+including a follow-up after a tool runs, can take its own completion window. Output appears when
+that call finishes. Keep the OpenCode server running. Stopping a pending request attempts to cancel
+it at OpenAI. OpenAI temporarily retains background data for retrieval even with `store: false`.
+
+In the TUI, use `/discount on` (two hours), `/discount 8h` or `/discount off` to override the
+setting for the current session. On the home screen the override applies to the next session you
+create. Use `/discount status` to check the override and `/discount reset` to follow the config again.
+The override takes effect on the next OpenAI Responses request. It persists with the session and
+does not cancel a pending job or switch models.
+
+Remove the setting to restore normal streaming by default. ChatGPT sign-in and Chat Completions do not support
+this option. The setting does not change OpenCode's local cost estimates.
+
 ## OpenCode
 
 `opencode()` is OpenCode's pay-as-you-go API, authenticated with `OPENCODE_API_KEY`. A [bundled](#bundled-models) model

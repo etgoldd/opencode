@@ -56,6 +56,7 @@ import { usePromptStash } from "../../prompt/stash"
 import { DialogStash } from "../dialog-stash"
 import { type AutocompleteOption, type AutocompleteRef, Autocomplete } from "./autocomplete"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { SessionTurn } from "@opencode/util/session-turn"
 import { Locale } from "../../util/locale"
 import { errorMessage } from "../../util/error"
 import { createColors, createFrames } from "../../ui/spinner"
@@ -292,10 +293,97 @@ export function Prompt(props: PromptProps) {
     sessionID: () => props.sessionID,
   })
   const [pendingDirectory, setPendingDirectory] = createSignal<string>()
+  const discountKey = "openai.backgroundCompletionWindow"
+  const [pendingDiscount, setPendingDiscount] = createSignal<"2h" | "8h" | false>()
+  const discountWindow = createMemo(() => {
+    const selected = local.model.current()
+    if (selected?.providerID !== "openai") return
+    const model = data.location.model.list(currentLocation.ref)?.find(
+      (item) => item.providerID === selected.providerID && item.id === selected.modelID,
+    )
+    if (model?.package?.endsWith("/chat")) return
+    const override = props.sessionID ? data.session.get(props.sessionID)?.metadata?.[discountKey] : pendingDiscount()
+    const variant = model?.variants.find((item) => item.id === local.model.variant.current())
+    const window = override ?? variant?.settings?.backgroundCompletionWindow ?? model?.settings?.backgroundCompletionWindow
+    return window === "2h" || window === "8h" ? window : undefined
+  })
+  // A new selection applies to the next request. Keep the active request's window until output arrives.
+  const waiting = createMemo<{ id: string; window?: string } | undefined>((previous) => {
+    if (!props.sessionID || status() !== "running") return
+    const last = data.session.message.list(props.sessionID).at(-1)
+    if (last?.type === "idle") return
+    if (last?.type === "assistant") {
+      if (last.retry || last.error) return
+      if (last.finish !== "tool-calls" && (last.finish || last.time.firstToken || last.content.length)) return
+      if (last.content.some((part) => part.type === "tool" && (part.state.status === "running" || part.state.status === "streaming"))) return
+    }
+    const id = last?.id ?? props.sessionID
+    if (previous?.id === id) return previous
+    if (!local.model.catalogReady || !local.model.current()) return
+    return { id, window: discountWindow() }
+  })
+  const waitStart = createMemo(() => {
+    if (!props.sessionID || !waiting()?.window) return
+    const messages = data.session.message.list(props.sessionID)
+    const last = messages.at(-1)
+    if (!last) return Date.now()
+    return SessionTurn.started(messages, last, { index: messages.length })
+  })
+  const [now, setNow] = createSignal(Date.now())
+  createEffect(() => {
+    if (waitStart() === undefined) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    onCleanup(() => clearInterval(timer))
+  })
   Keymap.createLayer(() => ({
     mode: "global",
     enabled: !disabled(),
     commands: [
+      {
+        id: "session.discount",
+        title: "OpenAI discount (on, off, 2h, 8h, reset)",
+        slash: { name: "discount", arguments: true },
+        run: async (input) => {
+          const sessionID = props.sessionID
+          const session = sessionID ? data.session.get(sessionID) : undefined
+          if (sessionID && !session) {
+            toast.show({ message: "Session is still loading", variant: "error" })
+            return
+          }
+          const value = input?.trim().toLowerCase()
+          const current = session ? session.metadata?.[discountKey] : pendingDiscount()
+          const label = (mode: unknown) =>
+            mode === false ? "off" : mode === "2h" || mode === "8h" ? mode : "model default"
+          if (!value || value === "status") {
+            toast.show({
+              title: `OpenAI discount override: ${label(current)}`,
+              message: "/discount on | off | 2h | 8h | reset",
+              variant: "info",
+            })
+            return
+          }
+          if (value !== "on" && value !== "off" && value !== "2h" && value !== "8h" && value !== "reset") {
+            toast.show({ message: "Use /discount on | off | 2h | 8h | reset", variant: "error" })
+            return
+          }
+          const mode = value === "reset" ? undefined : value === "off" ? false : value === "on" ? "2h" : value
+          if (session) {
+            const metadata = { ...session.metadata }
+            if (mode === undefined) delete metadata[discountKey]
+            else metadata[discountKey] = mode
+            const saved = await client.api.session.update({ sessionID: session.id, metadata }).then(
+              () => true,
+              (error) => {
+                toast.error(error)
+                return false
+              },
+            )
+            if (!saved) return
+          } else setPendingDiscount(mode)
+          toast.show({ message: `OpenAI discount override: ${label(mode)} (next request)`, variant: "success" })
+        },
+      },
       {
         id: "session.cd",
         title: "Change working directory",
@@ -1396,8 +1484,10 @@ export function Prompt(props: PromptProps) {
       // immediately — enter feels sent even while the create round-trip is in
       // flight. Sends against the new session gate on the request.
       const newSessionID = args.takeNewSessionID()
+      const discount = pendingDiscount()
       const created = data.session.create({
         id: newSessionID,
+        metadata: discount === undefined ? undefined : { [discountKey]: discount },
         location: directory ? { directory } : location,
         agent: agent.id,
         model: {
@@ -1786,7 +1876,7 @@ export function Prompt(props: PromptProps) {
   const footerInput = () => ({
     sessionID: props.sessionID,
     mode: store.mode,
-    showDetails: store.interrupt === 0 || dimensions().width >= 80,
+    showDetails: waiting()?.window ? dimensions().width >= 112 : store.interrupt === 0 || dimensions().width >= 80,
   })
 
   const placeholderText = createMemo(() => {
@@ -2057,6 +2147,7 @@ export function Prompt(props: PromptProps) {
                 agent={agentLabel()}
                 auto={local.permission.mode === "autoaccept"}
                 model={promptDisplay().modelLabel}
+                discount={discountWindow()}
                 provider={promptDisplay().providerLabel}
                 variant={promptDisplay().variant}
                 limit={limit()}
@@ -2115,6 +2206,15 @@ export function Prompt(props: PromptProps) {
                           <spinner color={spinnerDef().color} frames={spinnerDef().frames} interval={40} />
                         </Show>
                       </box>
+                      <Show when={waiting()?.window}>
+                        {(window) => (
+                          <text fg={theme.text.base} wrapMode="none" truncate flexShrink={1}>
+                            {locationWidth() < 70 ? "Waiting" : "Waiting for discounted response"}
+                            {locationWidth() < 46 ? " " : ` · ${window()} · `}
+                            {Locale.waitTime(now() - (waitStart() ?? now()))}
+                          </text>
+                        )}
+                      </Show>
                       <PromptInterruptStatus
                         armed={store.interrupt > 0}
                         animations={animationsEnabled()}
