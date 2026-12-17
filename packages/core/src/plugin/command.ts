@@ -2,6 +2,8 @@ export * as CommandPlugin from "./command.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect, Stream } from "effect"
+import { TuiEvent } from "@opencode/schema/tui-event"
+import * as ToolLogging from "../session/tool-logging.js"
 import { Bus } from "../bus.js"
 import { Command } from "../command.js"
 import { Location } from "../location.js"
@@ -27,6 +29,17 @@ export const Plugin = define({
     )
     loaded.prompts = yield* mcp.prompts()
     yield* ctx.command.transform((editor) => {
+      editor.add({
+        name: "log-toolcalls",
+        description: "toggle raw tool call logging for this session [on [directory] | off]",
+        execute: (input) =>
+          Effect.try(() =>
+            ToolLogging.configure(input.sessionID, location.directory, Command.parseArguments(input.prompt.text)),
+          ).pipe(
+            Effect.flatMap((message) => bus.publish(TuiEvent.ToastShow, { message, variant: "info", duration: 5000 })),
+            Effect.asVoid,
+          ),
+      })
       for (const [name, description, template] of [
         ["init", "guided AGENTS.md setup", PROMPT_INITIALIZE],
         ["review", "review changes [commit|branch|pr], defaults to uncommitted", PROMPT_REVIEW],

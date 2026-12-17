@@ -1,3 +1,4 @@
+import * as ToolLogging from "../../src/session/tool-logging"
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { Command } from "@opencode/core/command"
@@ -70,6 +71,23 @@ describe("CommandPlugin.Plugin", () => {
         ),
       )
 
+      const sessionID = Session.ID.make("ses_logging")
+      const log = (text: string) =>
+        command.execute({
+          name: "log-toolcalls",
+          invocation: { sessionID, prompt: { text }, delivery: "steer" },
+        })
+      expect(ToolLogging.directory(sessionID)).toBeUndefined()
+      yield* log('on "my logs"')
+      expect(ToolLogging.directory(sessionID)).toBe("/repo/packages/app/my logs")
+      expect(ToolLogging.directory("ses_other")).toBeUndefined()
+      yield* log("")
+      expect(ToolLogging.directory(sessionID)).toBeUndefined()
+      yield* log("")
+      expect(ToolLogging.directory(sessionID)).toEndWith("tool-analytics")
+      yield* log("off")
+      expect(ToolLogging.directory(sessionID)).toBeUndefined()
+      expect(prompts).toEqual([])
       expect(yield* command.get("init")).toMatchObject({
         name: "init",
         description: "guided AGENTS.md setup",

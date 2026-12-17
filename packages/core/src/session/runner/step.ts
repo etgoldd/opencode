@@ -1,3 +1,4 @@
+import type { Attempt } from "../analytics.js"
 export * as SessionStep from "./step.js"
 
 import {
@@ -44,6 +45,7 @@ export type Outcome = Data.TaggedEnum<{
 export const Outcome = Data.taggedEnum<Outcome>()
 
 interface Input {
+  readonly analytics?: Attempt
   readonly isLocationClosed: () => boolean
   /** Why the execution is being interrupted, once it is: `"user"` when someone stopped it. */
   readonly interruption?: () => "user" | "shutdown" | undefined
@@ -150,11 +152,18 @@ export const make = Effect.gen(function* () {
     // The span covers only the provider stream, so model time separates from tools, which run in this consumer.
     const providerStream = llm.stream(input.prepared.request, input.prepared.options).pipe(
       Stream.withSpan("LLM.stream", { attributes: modelAttributes }),
-      Stream.runForEach((event) =>
+      Stream.runForEach((incoming) =>
         Effect.gen(function* () {
           if (publisher.providerFailed()) return
           // Wait here, where cancellation still works, rather than inside the uninterruptible publish.
           if (!publisher.hasStarted()) yield* Fiber.join(pendingStartSnapshot)
+          const event = input.analytics && incoming.type === "tool-call" ? input.analytics.call(incoming) : incoming
+          if (event.type === "tool-input-error") {
+            input.analytics?.start(event.id, event.name, event.raw)
+            input.analytics?.end(event.id, "error", "Malformed tool input")
+          }
+          if (event.type === "tool-result")
+            input.analytics?.end(event.id, event.result.type === "error" ? "error" : "completed", event.result)
           yield* publisher.publish(event)
           if (firstOutputAt === undefined && publisher.outputStarted()) firstOutputAt = yield* Clock.currentTimeMillis
           if (event.type !== "tool-call" || event.providerExecuted) return
@@ -164,7 +173,26 @@ export const make = Effect.gen(function* () {
             cancel,
             fiber: yield* Effect.uninterruptibleMask((restore) =>
               restore(executeTool(event, cancel)).pipe(
-                Effect.flatMap(toolOutput.truncate),
+                Effect.flatMap((raw) =>
+                  input.analytics
+                    ? toolOutput
+                        .truncate(raw)
+                        .pipe(
+                          Effect.tap((outcome) =>
+                            Effect.sync(() =>
+                              input.analytics?.end(
+                                event.id,
+                                "completed",
+                                raw,
+                                { content: outcome.content },
+                                !!outcome.metadata?.truncated,
+                              ),
+                            ),
+                          ),
+                        )
+                    : toolOutput.truncate(raw),
+                ),
+                Effect.tapError((error) => Effect.sync(() => input.analytics?.end(event.id, "error", error.message))),
                 Effect.flatMap((outcome) => {
                   if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
                   return publisher.toolExecution(event.id, event.name, outcome)
@@ -390,6 +418,7 @@ export const make = Effect.gen(function* () {
                     .pipe(Effect.orElseSucceed(() => undefined))
               : undefined
           const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
+          if (input.analytics) input.analytics.stats.usage = usage
           if (usage) yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
           if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files })
           if (record.finish && usage && !record.failure)

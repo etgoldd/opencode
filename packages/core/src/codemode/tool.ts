@@ -1,3 +1,4 @@
+import { active as analytics } from "../session/analytics.js"
 export * as CodeModeTool from "./tool.js"
 
 import { isDeepStrictEqual } from "node:util"
@@ -768,13 +769,17 @@ export const create = (options: {
                   }),
                 )
                 // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
+                const trace = analytics.get(context.messageID)
+                trace?.start(id, name, input, context.id)
                 const executed = yield* CodeModeDiffs.around(diffs, name, input, call).pipe(
+                  Effect.tapError((error) => Effect.sync(() => trace?.end(id, "error", error.message))),
                   // A suspend keeps the record for the call's re-run; any other end settles it.
                   Effect.onExit(() => {
                     if (callContext.suspending?.() !== true) beforeCalls.delete(key)
                     return Effect.void
                   }),
                 )
+                trace?.end(id, "completed", executed)
                 yield* collect(index, executed)
                 const metadata = rowMetadata(executed.metadata)
                 if (metadata !== undefined)

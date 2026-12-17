@@ -1,3 +1,6 @@
+import { Mcp } from "../../mcp/index.js"
+import { name as mcpName } from "../../tool/mcp.js"
+import * as Analytics from "../analytics.js"
 export * as SessionRunnerLLM from "./llm.js"
 
 import { Message } from "@opencode/ai/effect"
@@ -54,6 +57,7 @@ type DrainInput = Parameters<Interface["drain"]>[0]
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const mcp = yield* Mcp.Service
     const bus = yield* Bus.Service
     const flags = yield* Flag.Service
     const lifecycle = yield* LocationLifecycle.Service
@@ -236,10 +240,33 @@ const layer = Layer.effect(
         ),
       )
 
+      let turn: Analytics.Turn | undefined
+      let initialized = false
+      const flush = (status: string) =>
+        Effect.promise(async () => {
+          const current = turn
+          initialized = false
+          turn = undefined
+          await current?.finish(status)
+        }).pipe(Effect.catchCause(() => Effect.logWarning("Analytics export failed")))
       while (true) {
-        const next = yield* advanceToStep()
-        if (next._tag !== "Ready") return next
-        const continuing = yield* runStep(next.context, step, input.interruption, input.stopReason)
+        const next = yield* advanceToStep().pipe(Effect.onError(() => flush("failed")))
+        if (next._tag !== "Ready") {
+          yield* flush("interrupted")
+          return next
+        }
+        if (!initialized) {
+          initialized = true
+          turn = yield* Analytics.open(next.context, mcp, mcpName).pipe(
+            Effect.catch(() => Effect.logWarning("Cannot create tool analytics directory").pipe(Effect.as(undefined))),
+          )
+        }
+        const continuing = yield* runStep(next.context, step, input.interruption, input.stopReason, turn).pipe(
+          Effect.onError((cause) =>
+            flush(Cause.hasInterruptsOnly(cause) || input.interruption?.() ? "cancelled" : "failed"),
+          ),
+        )
+        if (!continuing) yield* flush("completed")
         step++
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false
@@ -277,6 +304,7 @@ const layer = Layer.effect(
       step: number,
       interruption: DrainInput["interruption"],
       stopReason: DrainInput["stopReason"],
+      turn?: Analytics.Turn,
     ) {
       const sessionID = first.session.id
       let assistantMessageID = SessionMessage.ID.create()
@@ -344,8 +372,10 @@ const layer = Layer.effect(
           CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
             ? CodeModeAgents.OUTPUT_TOOL
             : undefined
+        const analytics = turn?.attempt(assistantMessageID, loaded)
         const outcome = yield* steps
           .attempt({
+            analytics,
             isLocationClosed: lifecycle.isClosed,
             interruption,
             stopReason,
@@ -357,6 +387,7 @@ const layer = Layer.effect(
             model: loaded.model,
             prepared: {
               ...prepared,
+              request: analytics?.prepare(prepared.request) ?? prepared.request,
               // A tool call can arrive during a reload; its permission check reads the session's agent.
               executeTool: (call) => plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call))),
             },
@@ -541,6 +572,7 @@ export const node = makeLocationNode({
   service: Service,
   layer,
   deps: [
+    Mcp.node,
     Bus.node,
     Environment.node,
     Flag.node,

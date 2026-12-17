@@ -1,3 +1,6 @@
+import * as ToolLogging from "../src/session/tool-logging"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { describe, expect, test } from "bun:test"
 import {
   AIError,
@@ -1297,6 +1300,51 @@ describe("SessionRunnerLLM", () => {
       },
     )
   }
+
+  scenario("exports analytics and removes purpose before execution", function* (s) {
+    const dir = yield* Effect.promise(() => mkdtemp(tmpdir() + "/analytics-"))
+    yield* Effect.addFinalizer(() => Effect.promise(() => rm(dir, { recursive: true, force: true })))
+    ToolLogging.configure(sessionID, dir, ["on", dir])
+    yield* Effect.addFinalizer(() => Effect.sync(() => ToolLogging.configure(sessionID, dir, ["off"])))
+    yield* s.admit("First")
+    yield* s.llm.push(
+      TestLLM.toolCall("call-echo", "echo", { text: "hello", _purpose: "verify echo" }),
+      TestLLM.toolCall("repeat", "echo", { text: "hello" }),
+      TestLLM.toolCall("large", "echo", { text: "x".repeat(60000) }),
+      TestLLM.text("Done", "done"),
+    )
+    yield* s.resume
+    const files = yield* Effect.promise(() =>
+      Array.fromAsync(new Bun.Glob("**/report.json").scan({ cwd: dir, absolute: true })),
+    )
+    expect(files).toHaveLength(1)
+    const report = yield* Effect.promise(() => Bun.file(files[0]).json())
+    expect(report.calls[0]).toMatchObject({ purpose: "verify echo", status: "completed", purposeSource: "model" })
+    const payload = yield* Effect.promise(() =>
+      Bun.file(files[0].replace("report.json", report.calls[0].payload)).json(),
+    )
+    expect(payload.arguments).toEqual({ text: "hello" })
+    expect(payload.rawResult).toBeDefined()
+    expect(report.calls[1]).toMatchObject({ duplicateOf: 0, duplicateResultOf: 0, purposeSource: "inferred" })
+    expect(report.calls[2].truncated).toBe(true)
+    expect(report.calls[2].estimatedVisibleOutputTokens).toBeLessThan(report.calls[2].estimatedRawOutputTokens)
+    expect(report.calls[0].cumulativeContextTokens).toBeGreaterThan(0)
+    expect(report.steps).toHaveLength(4)
+    yield* s.admit("No tools")
+    yield* s.llm.push(TestLLM.text("Done", "second"))
+    yield* s.resume
+    const all = yield* Effect.promise(() =>
+      Array.fromAsync(new Bun.Glob("**/report.json").scan({ cwd: dir, absolute: true })),
+    )
+    expect(all).toHaveLength(2)
+    const other = yield* Effect.promise(() => Bun.file(all.find((f) => f !== files[0])!).json())
+    expect(other.calls).toEqual([])
+    ToolLogging.configure(sessionID, dir, ["on", files[0]])
+    yield* s.admit("Still works")
+    yield* s.llm.push(TestLLM.text("Done", "third"))
+    yield* s.resume
+    expect(s.requests).toHaveLength(6)
+  })
 
   scenario("runs the session idle hook only once the session would go idle", function* (s) {
     const hooks = yield* PluginHooks.Service
