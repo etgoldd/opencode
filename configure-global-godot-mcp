@@ -1,0 +1,23 @@
+#!/bin/bash
+set -eu
+
+if (( EUID != 0 )); then
+  echo "Run as root with sudo $0" >&2
+  exit 1
+fi
+
+cd "$(dirname "$0")"
+config="$PWD/.opencode/opencode.jsonc"
+target=/etc/opencode/opencode.json
+
+if [[ ! -f "$config" ]]; then
+  echo "Missing config: $config" >&2
+  exit 1
+fi
+
+if [[ -L "$target" && "$target" -ef "$config" ]]; then
+  exit 0
+fi
+
+mkdir -p /etc/opencode
+ln -sT "$config" "$target"
