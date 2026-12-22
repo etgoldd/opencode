@@ -27,6 +27,7 @@ import { toSessionError } from "../to-session-error.js"
 import { SessionUsage } from "../usage.js"
 import { SessionRunnerModel } from "./model.js"
 import { createStreamEventPublisher } from "./publish-stream-event.js"
+import { AsyncTools } from "./async-tools.js"
 import { SessionRunnerRetry } from "./retry.js"
 
 export type Outcome = Data.TaggedEnum<{
@@ -86,6 +87,7 @@ export const make = Effect.gen(function* () {
   const llm = yield* AI.Service
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
+  const locationScope = yield* Effect.scope
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
@@ -133,7 +135,7 @@ export const make = Effect.gen(function* () {
     // A daemon ticket, or with full_codemode a planned Code Mode handoff that issued no ticket: either leaves the
     // interrupted step as a crash would for the next server to settle.
     const handingOff = () => input.handoffPrepared?.() === true
-    const executeTool = (call: ToolCall, cancel: Cancel) => {
+    const executeTool = (call: ToolCall, cancel: Cancel, background = false) => {
       if (input.prepared.request.toolChoice?.type === "none")
         return new Tool.Error({ message: "Tools are disabled after the maximum agent steps" })
       return input.prepared.executeTool({
@@ -141,10 +143,51 @@ export const make = Effect.gen(function* () {
         agent: input.agent,
         messageID: input.assistantMessageID,
         call,
+        background,
         progress: (update) => publisher.progress(call.id, update),
         cancel: cancel.effect,
       })
     }
+
+    const protocol = input.prepared.request.toolChoice?.type === "none" ? undefined : input.prepared.asyncTools
+    const parsers = new Map<string, ReturnType<typeof AsyncTools.parser>>()
+    const emit = Effect.fnUntraced(function* (id: string, parts: AsyncTools.Part[]) {
+      for (const part of parts) {
+        if (part.type === "text") {
+          yield* publisher.publish({ type: "text-delta", id, text: part.text })
+          continue
+        }
+        // Split the display text at the action. Replay joins the fragments back together.
+        yield* publisher.publish({ type: "text-end", id })
+        const call: ToolCall = {
+          type: "tool-call",
+          id: "async_" + crypto.randomUUID(),
+          name: part.name,
+          input: part.input,
+        }
+        yield* publisher.background(call, part.source)
+        if (part.error) {
+          yield* publisher.failTool(call.id, { type: "tool.input-json", message: part.error })
+        } else {
+          // Location lifetime, independent of this model step. Never join these in toolRuns.
+          yield* Effect.uninterruptibleMask((restore) =>
+            restore(executeTool(call, makeCancel(), true).pipe(Effect.flatMap(toolOutput.truncate))).pipe(
+              Effect.matchCauseEffect({
+                onFailure: (cause) =>
+                  publisher
+                    .failTool(
+                      call.id,
+                      Cause.hasInterrupts(cause) ? TOOLS_INTERRUPTED : toSessionError(Cause.squash(cause)),
+                    )
+                    .pipe(Effect.asVoid),
+                onSuccess: (result) => publisher.toolExecution(call.id, call.name, result),
+              }),
+            ),
+          ).pipe(Effect.forkIn(locationScope))
+        }
+        yield* publisher.publish({ type: "text-start", id })
+      }
+    })
 
     // Provider and tool fibers retain per-source order without a shared writer queue.
     // A local execution starts only after its Tool.Called publication completes.
@@ -164,7 +207,16 @@ export const make = Effect.gen(function* () {
           }
           if (event.type === "tool-result")
             input.analytics?.end(event.id, event.result.type === "error" ? "error" : "completed", event.result)
-          yield* publisher.publish(event)
+          if (protocol && event.type === "text-start") parsers.set(event.id, AsyncTools.parser(protocol))
+          const parser = event.type === "text-delta" || event.type === "text-end" ? parsers.get(event.id) : undefined
+          if (parser && event.type === "text-delta") {
+            yield* emit(event.id, parser.delta(event.text))
+            if (event.native) yield* publisher.publish({ ...event, text: "" })
+          } else if (parser && event.type === "text-end") {
+            yield* emit(event.id, parser.end(event.text))
+            parsers.delete(event.id)
+            yield* publisher.publish(parser.dispatched() ? { ...event, text: undefined } : event)
+          } else yield* publisher.publish(event)
           if (firstOutputAt === undefined && publisher.outputStarted()) firstOutputAt = yield* Clock.currentTimeMillis
           if (event.type !== "tool-call" || event.providerExecuted) return
           const cancel = makeCancel()

@@ -1,0 +1,11 @@
+# Background actions
+
+Emit these actions ONLY in a user-facing assistant text block. OpenCode cannot dispatch them from private reasoning or native tool calls. Write the exact action name and one JSON object like this:
+
+${START_TAG}action_name {"key":"value"}${END_TAG}
+
+OpenCode replaces each block with an expandable tool summary showing arguments, status and any result. Only emit blocks you intend to run, even in examples or code fences.
+
+Continue immediately after the closing tag. Consecutive actions are allowed. You receive no automatic result. Use the service's lookup tool for confirmation or errors.
+
+${OPENCODE_ASYNC_ACTIONS}

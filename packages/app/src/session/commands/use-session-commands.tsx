@@ -567,6 +567,49 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       onSelect: redo,
     }),
     sessionCommand({
+      id: "session.async-tools",
+      title: language.t("command.session.asyncTools"),
+      slash: "async-tools",
+      slashArguments: true,
+      disabled: !actions.session.identity.params.id,
+      onSelect: async (_source, input) => {
+        const info = actions.session.data.info()
+
+        if (!info) return
+        const mode = input?.trim().toLowerCase()
+        const key = "opencode.asyncToolCalls"
+
+        if (!mode || mode === "status") {
+          const config = data.location.config
+            .list(info.location)
+            ?.findLast((item) => item.type === "document" && item.info.experimental?.asyncToolCalls !== undefined)
+
+          const setting = config?.type === "document" ? config.info.experimental?.asyncToolCalls : undefined
+          const enabled = info.metadata?.[key] ?? (setting === true || setting === false ? setting : setting?.enabled) ?? true
+          showToast({ title: language.t(enabled ? "command.session.asyncTools.on" : "command.session.asyncTools.off") })
+
+          return
+        }
+
+        if (mode !== "on" && mode !== "off") {
+          showToast({ title: language.t("command.session.asyncTools.usage") })
+
+          return
+        }
+
+        await serverSDK.api.session
+          .update({ sessionID: info.id, metadata: { ...info.metadata, [key]: mode === "on" } })
+          .then(
+            () =>
+              showToast({
+                title: language.t(mode === "on" ? "command.session.asyncTools.on" : "command.session.asyncTools.off"),
+              }),
+            (cause: unknown) =>
+              showToast({ title: formatServerError(cause, language.t, language.t("common.requestFailed")) }),
+          )
+      },
+    }),
+    sessionCommand({
       id: "session.compact",
       title: language.t("command.session.compact"),
       description: language.t("command.session.compact.description"),

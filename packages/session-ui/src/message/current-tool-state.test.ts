@@ -13,6 +13,20 @@ import {
 const time = { created: 1 }
 
 describe("current tool state", () => {
+  test("marks background calls for expansion without displaying the raw directive", () => {
+    const tool = {
+      type: "tool",
+      id: "async_1",
+      name: "review_register_asset",
+      native: { "opencode.asyncSource": "raw directive" },
+      state: { status: "completed", input: { title: "Gate" }, content: [{ type: "text", text: "" }] },
+      time: { created: 1, ran: 2, completed: 12 },
+    } satisfies SessionMessageAssistantTool
+
+    expect(currentToolMetadata(tool)).toEqual({ asyncToolCall: true, duration: 10 })
+    expect(currentToolInput(tool)).toEqual({ title: "Gate" })
+  })
+
   test("decodes complete streaming input", () => {
     const tool = {
       type: "tool",

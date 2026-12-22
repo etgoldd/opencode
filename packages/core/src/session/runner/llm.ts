@@ -360,6 +360,7 @@ const layer = Layer.effect(
             // copy once a plugin hook has rewritten it. The step and its tool callbacks live as long as the slowest tool,
             // so they keep only what they use.
             Effect.map((prepared) => ({
+              asyncTools: prepared.asyncTools,
               request: prepared.request,
               options: prepared.options,
               retry: prepared.retry,

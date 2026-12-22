@@ -89,6 +89,7 @@ export const layer = Layer.effect(
                 name: tool.name,
                 options: {
                   namespace: namespace(tool.server),
+                  nonBlocking: tool._meta?.["ai.opencode/nonBlocking"] === true,
                   // MCP only defines idempotentHint for tools that write; a read-only tool is safe to repeat too.
                   codemode:
                     tool.codemode === false

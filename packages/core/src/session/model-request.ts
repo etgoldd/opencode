@@ -32,6 +32,8 @@ import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Option, Result, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { Config } from "../config.js"
+import { AsyncTools } from "./runner/async-tools.js"
 import { App } from "../app.js"
 import { Instructions } from "../instructions/index.js"
 import { Mime } from "../mime.js"
@@ -75,6 +77,7 @@ const OUTPUT_TOKEN_MIN = 1_024
 export type ExecuteError = Tool.Error | Permission.DeclinedError | QuestionTool.CancelledError
 
 export interface Prepared<Event = SessionRequest> {
+  readonly asyncTools?: AsyncTools.Protocol
   readonly event: Event
   readonly request: LLMRequest
   readonly options: StreamOptions
@@ -441,6 +444,7 @@ export const layer = Layer.effect(
     const hooks = yield* PluginHooks.Service
     const transport = yield* SessionModelTransport.Service
     const app = yield* App.Service
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
     const mediaLimits = Option.getOrUndefined(yield* Effect.serviceOption(MediaLimit.Service))
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
@@ -489,6 +493,29 @@ export const layer = Layer.effect(
           return t ? [[name, { ...t, description: d.description, inputSchema: d.input }] as const] : []
         }),
       )
+      // Filter after hooks so removals, renames and schema edits apply to inline calls too.
+      const names = new Set(
+        Array.from(hooked)
+          .filter(([, tool]) => input.tools?.nonBlocking?.has(tool.name))
+          .map(([name]) => name),
+      )
+      const settings =
+        names.size && config
+          ? (yield* config.entries())
+              .flatMap((entry) =>
+                entry.type === "document" && entry.info.experimental?.asyncToolCalls !== undefined
+                  ? [entry.info.experimental.asyncToolCalls]
+                  : [],
+              )
+              .at(-1)
+          : undefined
+      const asyncTools =
+        kind === "primary" &&
+        (typeof input.toolChoice === "string" ? input.toolChoice : input.toolChoice?.type) !== "none"
+          ? AsyncTools.protocol(settings, session.metadata?.["opencode.asyncToolCalls"], names)
+          : undefined
+      const direct = asyncTools ? new Map(Array.from(hooked).filter(([name]) => !names.has(name))) : hooked
+      const background = asyncTools ? new Map(Array.from(hooked).filter(([name]) => names.has(name))) : undefined
       const entries = Object.entries(shaped.options)
       const generation = Object.fromEntries(
         entries.filter(([k]) => Object.hasOwn(GenerationOptions.fields, k)),
@@ -517,7 +544,7 @@ export const layer = Layer.effect(
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.
         affinity: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
-        system: shaped.system,
+        system: asyncTools ? [...shaped.system, SystemPart.make(AsyncTools.prompt(asyncTools, hooked))] : shaped.system,
         messages: boundMedia(
           unsupportedParts(
             // Strip the stored metadata hooks could read, so it never reaches the provider.
@@ -531,7 +558,7 @@ export const layer = Layer.effect(
           ),
           mediaLimits?.bounds(session.id, model),
         ),
-        tools: Array.from(hooked, ([name, t]) => ({ ...t, name })),
+        tools: Array.from(direct, ([name, t]) => ({ ...t, name })),
         toolChoice: input.toolChoice,
         ...generation,
         native: Object.keys(native).length === 0 ? undefined : native,
@@ -613,6 +640,7 @@ export const layer = Layer.effect(
           : undefined
 
       return {
+        asyncTools,
         event: shaped,
         request,
         options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
@@ -623,7 +651,7 @@ export const layer = Layer.effect(
         // including declines a tool rethrew and its wrapper attached to a Tool.Error, as Promise
         // plugin tools do.
         executeTool: (call: Parameters<Prepared["executeTool"]>[0]) =>
-          tools.execute({ ...call, definitions: hooked }).pipe(
+          tools.execute({ ...call, definitions: call.background ? background : direct }).pipe(
             Effect.catchCauseFilter(
               (cause) => {
                 const decline = cause.reasons
@@ -656,5 +684,5 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [PluginHooks.node, SessionModelTransport.node, App.node, MediaLimit.node],
+  deps: [PluginHooks.node, SessionModelTransport.node, App.node, MediaLimit.node, Config.node],
 })

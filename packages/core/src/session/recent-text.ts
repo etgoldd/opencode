@@ -44,6 +44,8 @@ export const messageToText = (message: SessionMessage.Info | SessionStored.User)
           // extract the model's thinking.
           if (part.type === "reasoning") return []
 
+          const source = part.native?.["opencode.asyncSource"]
+          if (typeof source === "string") return [source]
           const input = typeof part.state.input === "string" ? part.state.input : JSON.stringify(part.state.input)
           const call = `[Assistant tool call]: ${part.name}(${input})`
           if (part.state.status === "completed") {

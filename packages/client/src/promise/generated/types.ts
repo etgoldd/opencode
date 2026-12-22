@@ -3053,6 +3053,7 @@ export type ConfigEntry =
             | { type: "command"; name: string; command: Array<string> }
         }
         experimental?: {
+          asyncToolCalls?: boolean | { enabled?: boolean; startTag?: string; endTag?: string }
           portable_shell_scanner?: boolean
           codemode_vm?: boolean
           all_flags?: boolean

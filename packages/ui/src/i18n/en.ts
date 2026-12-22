@@ -337,6 +337,9 @@ const source = {
   "ui.tool.skill": "Skill",
   "ui.tool.other": "Tool",
 
+  "ui.basicTool.background": "Background · {{tool}}",
+  "ui.basicTool.arguments": "Arguments",
+  "ui.basicTool.duration": "{{duration}} ms",
   "ui.basicTool.called": "Called `{{tool}}`",
   "ui.toolErrorCard.failed": "Failed",
   "ui.toolErrorCard.copyError": "Copy error",

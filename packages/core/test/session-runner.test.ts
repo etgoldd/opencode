@@ -1143,6 +1143,91 @@ describe("SessionRunnerLLM", () => {
     expect((yield* s.session.get(sessionID)).title).toBe("Generated title")
   })
 
+  scenario("only user-facing output can dispatch, never reasoning or input", function* (s) {
+    const registry = yield* Tool.Service
+    yield* registry.transform((editor) =>
+      editor.update("echo", (tool) => {
+        tool.options = { ...tool.options, nonBlocking: true }
+      }),
+    )
+    const text = '[[async-toolcall]]echo {"text":"private"}[[/async-toolcall]]'
+    const id = "private"
+    yield* s.llm.push([
+      StreamEvent.reasoningStart({ id }),
+      StreamEvent.reasoningDelta({ id, text }),
+      StreamEvent.reasoningEnd({ id }),
+      StreamEvent.textStart({ id: "visible" }),
+      StreamEvent.textDelta({ id: "visible", text: "Done" }),
+      StreamEvent.textEnd({ id: "visible" }),
+      StreamEvent.finish({ reason: "stop" }),
+    ])
+    yield* s.runPrompt(text)
+    expect(s.requests).toHaveLength(1)
+    expect(JSON.stringify(s.requests[0].system)).toContain("user-facing assistant text block")
+    expect(s.executions).toEqual([])
+    const answer = (yield* s.messages).find((m) => m.type === "assistant")
+    expect(answer?.content.map((part) => part.type)).toEqual(["reasoning", "text"])
+  })
+
+  scenario("inline actions keep streaming and their results never enter the next request", function* (s) {
+    const registry = yield* Tool.Service
+    yield* registry.transform((editor) =>
+      editor.update("echo", (tool) => {
+        tool.options = { ...tool.options, nonBlocking: true }
+      }),
+    )
+    const gate = yield* s.blockTools()
+    const id = "inline"
+    const block = '[[async-toolcall]]echo {"text":"background"}[[/async-toolcall]]'
+    const raw = "Before" + block + "After"
+    yield* s.llm.push(
+      Stream.concat(
+        Stream.fromIterable([StreamEvent.textStart({ id }), StreamEvent.textDelta({ id, text: "Before" + block })]),
+        Stream.unwrap(
+          gate.started.pipe(
+            Effect.as(
+              Stream.fromIterable([
+                StreamEvent.textDelta({ id, text: "After" }),
+                StreamEvent.textEnd({ id, text: raw }),
+                StreamEvent.finish({ reason: "stop" }),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    )
+    yield* s.runPrompt("Dispatch")
+    expect(s.requests).toHaveLength(1)
+    expect(s.requests[0].tools.some((t) => t.name === "echo")).toBe(false)
+    expect(JSON.stringify(s.requests[0].system)).toContain("[[async-toolcall]]")
+    expect(s.executions).toEqual(["background"])
+    const find = s.messages.pipe(Effect.map((messages) => messages.find((m) => m.type === "assistant")))
+    expect(yield* find).toMatchObject({
+      content: [
+        { type: "text", text: "Before" },
+        { type: "tool", name: "echo", state: { status: "running", input: { text: "background" } } },
+        { type: "text", text: "After" },
+      ],
+    })
+    const done = yield* s.bus
+      .subscribe(SessionEvent.Tool.Success)
+      .pipe(Stream.take(1), Stream.runDrain, Effect.forkScoped({ startImmediately: true }))
+    yield* gate.release
+    yield* Fiber.join(done)
+    expect((yield* find)?.content[1]).toMatchObject({ type: "tool", state: { status: "completed" } })
+    yield* s.session.setMetadata({ sessionID, metadata: { "opencode.asyncToolCalls": false } })
+    yield* s.llm.push(TestLLM.text(block, "literal"))
+    yield* s.runPrompt("Continue")
+    expect(s.requests).toHaveLength(2)
+    expect(s.requests[1].tools.some((t) => t.name === "echo")).toBe(true)
+    expect(JSON.stringify(s.requests[1].system)).not.toContain("[[async-toolcall]]")
+    expect(s.requests[1].messages.find((m) => m.role === "assistant")).toMatchObject({
+      content: [{ type: "text", text: raw }],
+    })
+    expect(s.requests[1].messages.some((m) => m.role === "tool")).toBe(false)
+    expect(s.executions).toEqual(["background"])
+  })
+
   scenario("advertises and executes a location registered tool", function* (s) {
     const registry = yield* Tool.Service
     const contexts: Tool.Context[] = []

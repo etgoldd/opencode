@@ -172,7 +172,35 @@ const toolResult = (tool: SessionMessage.AssistantTool, native: NativeMetadata |
 const ranTool = (item: SessionMessage.AssistantContent) =>
   item.type === "tool" && (item.time.ran !== undefined || item.state.status === "completed")
 
-const assistant = (message: SessionMessage.Assistant, model: Model.Ref, metadataKey: string) => {
+// Inline actions split a text block for display only. Restore the provider's original
+// text (including whitespace and the original tags), even after the session toggle changes.
+function replay(parts: SessionMessage.Assistant["content"]) {
+  if (!parts.some((part) => part.type === "tool" && part.native?.["opencode.asyncSource"] !== undefined)) return parts
+  const content: SessionMessage.AssistantContent[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    const source = part.type === "tool" && part.native?.["opencode.asyncSource"]
+    if (typeof source !== "string") {
+      content.push(part)
+      continue
+    }
+    const before = content.at(-1)
+    const after = parts[i + 1]
+    const first = before?.type === "text" ? before : undefined
+    const last = after?.type === "text" ? after : undefined
+    if (first) content.pop()
+    if (last) i++
+    content.push({
+      type: "text",
+      text: (first?.text ?? "") + source + (last?.text ?? ""),
+      native: first?.native || last?.native ? { ...first?.native, ...last?.native } : undefined,
+    })
+  }
+  return content
+}
+
+const assistant = (original: SessionMessage.Assistant, model: Model.Ref, metadataKey: string) => {
+  const message = { ...original, content: replay(original.content) }
   const sameProvider = message.model.providerID === model.providerID
   const sameModel = sameProvider && message.model.id === model.id
   // A failed stream is retried from what had already happened: the local calls that ran and everything

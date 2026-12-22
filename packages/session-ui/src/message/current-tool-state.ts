@@ -12,10 +12,16 @@ export function currentToolInput(tool: SessionMessageAssistantTool) {
   return Option.getOrElse(decodeInput(tool.state.input), () => empty)
 }
 
-export function currentToolMetadata(tool: SessionMessageAssistantTool) {
-  if (!("metadata" in tool.state)) return empty
+export function currentToolMetadata(tool: SessionMessageAssistantTool): Schema.JsonObject {
+  const metadata = "metadata" in tool.state ? tool.state.metadata ?? empty : empty
 
-  return tool.state.metadata ?? empty
+  if (!Predicate.isString(tool.native?.["opencode.asyncSource"])) return metadata
+
+  const result = { ...metadata, asyncToolCall: true }
+
+  if (tool.time.completed === undefined) return result
+
+  return { ...result, duration: tool.time.completed - (tool.time.ran ?? tool.time.created) }
 }
 
 export function currentToolOutput(tool: SessionMessageAssistantTool) {

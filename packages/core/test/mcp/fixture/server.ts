@@ -12,6 +12,7 @@ import { skillEntry, SkillsExtension } from "@modelcontextprotocol/server/ext/sk
 // MCP server SDK, so the stdio child starts quickly.
 
 export interface Spec {
+  readonly nonBlockingEcho?: boolean
   /** Offers MCP Skills: one `deploy` skill, or a skill at each folder given, below `skill://` or another base. */
   readonly skills?: boolean | ReadonlyArray<{ readonly path: string; readonly base?: string }>
   /** Advertises MCP Events; the HTTP harness answers the events requests. */
@@ -81,6 +82,7 @@ export function make(spec: Spec, state: State, changed: () => void) {
       tools: [
         {
           name: "echo",
+          ...(spec.nonBlockingEcho ? { _meta: { "ai.opencode/nonBlocking": true } } : {}),
           title: "Echo",
           inputSchema: { ...object, properties: { text: { type: "string" } } },
           annotations: { readOnlyHint: true },

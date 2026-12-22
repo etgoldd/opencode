@@ -108,6 +108,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   const deltaBatchInterval = 100
   type ToolState = {
     readonly name: string
+    background?: boolean
     called: boolean
     settled: boolean
     providerExecuted: boolean
@@ -404,7 +405,12 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
   const failTools = Effect.fnUntraced(function* (error: SessionError.Error, mode: "all" | "hosted" | "uncalled") {
     let failed = false
     for (const [id, tool] of tools) {
-      if (tool.settled || (mode === "hosted" && !tool.providerExecuted) || (mode === "uncalled" && tool.called))
+      if (
+        tool.background ||
+        tool.settled ||
+        (mode === "hosted" && !tool.providerExecuted) ||
+        (mode === "uncalled" && tool.called)
+      )
         continue
       if (yield* failTool(id, error)) failed = true
     }
@@ -448,7 +454,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     (error: SessionError.Error, scope: "hosted" | "all" | "uncalled" = "all") => failTools(error, scope),
   )
 
-  const publish = Effect.fnUntraced(function* (event: StreamEvent) {
+  const publish = Effect.fnUntraced(function* (event: StreamEvent, source?: string) {
     if (beginsOutput(event)) yield* firstToken()
     switch (event.type) {
       case "text-start":
@@ -515,6 +521,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           return yield* Effect.die(new Error(`Tool call name changed for ${event.id}: ${tool.name} -> ${event.name}`))
         if (tool.called) return yield* Effect.die(new Error(`Duplicate tool call: ${event.id}`))
         tool.called = true
+        tool.background = source !== undefined
         tool.providerExecuted = event.providerExecuted === true
         yield* bus.publish(SessionEvent.Tool.Called, {
           sessionID: input.sessionID,
@@ -522,7 +529,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
           id: event.id,
           input: asRecord(event.input),
           executed: tool.providerExecuted,
-          native: native(event.native),
+          native: source === undefined ? native(event.native) : { "opencode.asyncSource": source },
         })
         return
       }
@@ -618,6 +625,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
 
   return {
     publish: (event: StreamEvent): Effect.Effect<void> => publish(event),
+    background: (event: Extract<StreamEvent, { type: "tool-call" }>, source: string) => publish(event, source),
     progress,
     toolExecution,
     flush,
@@ -637,7 +645,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       finish: stepSettlement,
       needsContinuation: Iterable.some(
         tools.values(),
-        (tool) => !tool.providerExecuted && (tool.called || tool.settled),
+        (tool) => !tool.background && !tool.providerExecuted && (tool.called || tool.settled),
       ),
     }),
     startAssistant,

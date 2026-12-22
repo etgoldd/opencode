@@ -293,6 +293,8 @@ export function Prompt(props: PromptProps) {
     sessionID: () => props.sessionID,
   })
   const [pendingDirectory, setPendingDirectory] = createSignal<string>()
+  const asyncKey = "opencode.asyncToolCalls"
+  const [pendingAsync, setPendingAsync] = createSignal<boolean>()
   const discountKey = "openai.backgroundCompletionWindow"
   const [pendingDiscount, setPendingDiscount] = createSignal<"2h" | "8h" | false>()
   const discountWindow = createMemo(() => {
@@ -340,6 +342,46 @@ export function Prompt(props: PromptProps) {
     mode: "global",
     enabled: !disabled(),
     commands: [
+      {
+        id: "session.async-tools",
+        title: "Background tool calls (on, off, status)",
+        slash: { name: "async-tools", arguments: true },
+        run: async (input) => {
+          const session = props.sessionID ? data.session.get(props.sessionID) : undefined
+          if (props.sessionID && !session) {
+            toast.show({ message: "Session is still loading", variant: "error" })
+            return
+          }
+          const mode = input?.trim().toLowerCase()
+          if (!mode || mode === "status") {
+            const entry = data.location.config
+              .list(currentLocation.ref)
+              ?.findLast((item) => item.type === "document" && item.info.experimental?.asyncToolCalls !== undefined)
+            const config = entry?.type === "document" ? entry.info.experimental?.asyncToolCalls : undefined
+            const override = session ? session.metadata?.[asyncKey] : pendingAsync()
+            const enabled = override ?? (typeof config === "boolean" ? config : config?.enabled) ?? true
+            toast.show({ message: enabled ? "Async tools on" : "Async tools off", variant: "info" })
+            return
+          }
+          if (mode !== "on" && mode !== "off") {
+            toast.show({ message: "Use /async-tools on | off | status", variant: "error" })
+            return
+          }
+          if (session) {
+            const saved = await client.api.session
+              .update({ sessionID: session.id, metadata: { ...session.metadata, [asyncKey]: mode === "on" } })
+              .then(
+                () => true,
+                (error) => {
+                  toast.error(error)
+                  return false
+                },
+              )
+            if (!saved) return
+          } else setPendingAsync(mode === "on")
+          toast.show({ message: `Async tools ${mode} (next request)`, variant: "success" })
+        },
+      },
       {
         id: "session.discount",
         title: "OpenAI discount (on, off, 2h, 8h, reset)",
@@ -1487,7 +1529,13 @@ export function Prompt(props: PromptProps) {
       const discount = pendingDiscount()
       const created = data.session.create({
         id: newSessionID,
-        metadata: discount === undefined ? undefined : { [discountKey]: discount },
+        metadata:
+          discount === undefined && pendingAsync() === undefined
+            ? undefined
+            : {
+                ...(discount === undefined ? {} : { [discountKey]: discount }),
+                ...(pendingAsync() === undefined ? {} : { [asyncKey]: pendingAsync()! }),
+              },
         location: directory ? { directory } : location,
         agent: agent.id,
         model: {

@@ -76,6 +76,8 @@ export interface Options<
   CMOutput extends ValueSchema<any> | undefined = ValueSchema<any> | undefined,
 > {
   readonly namespace?: string
+  /** Dispatch from live assistant text without waiting for a model-visible result. */
+  readonly nonBlocking?: boolean
   readonly permission?: string
   readonly codemode?:
     | boolean

@@ -2876,6 +2876,9 @@ function ToolPart(props: { part: SessionMessageAssistantTool; messageID: string;
 
   const content = (
     <Switch>
+      <Match when={typeof props.part.native?.["opencode.asyncSource"] === "string"}>
+        <GenericTool {...toolprops} background />
+      </Match>
       <Match when={display() === "shell"}>
         <Shell {...toolprops} />
       </Match>
@@ -3022,12 +3025,12 @@ type ToolProps = {
   output?: string
   part: SessionMessageAssistantTool
 }
-function GenericTool(props: ToolProps) {
+function GenericTool(props: ToolProps & { background?: boolean }) {
   const theme = useTheme()
   const output = createMemo(() => stripAnsi(props.output?.trim() ?? ""))
   const input = createMemo(() => Object.entries(props.input))
   const [expanded, setExpanded] = createSignal(false)
-  const expandable = createMemo(() => input().length > 0 || output().length > 0)
+  const expandable = createMemo(() => props.background || input().length > 0 || output().length > 0)
   const loading = createMemo(() => props.part.state.status === "streaming" || props.part.state.status === "running")
 
   return (
@@ -3035,15 +3038,28 @@ function GenericTool(props: ToolProps) {
       <InlineTool
         icon={props.part.state.status === "error" ? "✗" : "✓"}
         complete={props.part.state.status === "completed"}
-        pending={props.tool}
+        pending={props.background ? "Background · " + props.tool : props.tool}
         spinner={loading()}
         part={props.part}
         onClick={expandable() ? () => setExpanded((value) => !value) : undefined}
       >
-        {genericToolSummary(props.tool, props.input)}
+        {props.background
+          ? (expanded() ? "▾ " : "▸ ") +
+            "Background · " +
+            props.tool +
+            (typeof props.input.title === "string" ? " · " + props.input.title : "")
+          : genericToolSummary(props.tool, props.input)}
       </InlineTool>
       <Show when={expanded()}>
         <box paddingLeft={3 + INLINE_TOOL_ICON_WIDTH}>
+          <Show when={props.background}>
+            <text fg={theme.text.muted}>
+              {props.part.state.status}
+              {props.part.time.completed !== undefined
+                ? " · " + (props.part.time.completed - (props.part.time.ran ?? props.part.time.created)) + " ms"
+                : ""}
+            </text>
+          </Show>
           <For each={input()}>
             {([key, value]) => (
               <box flexDirection="row">

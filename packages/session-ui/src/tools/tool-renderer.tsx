@@ -1,3 +1,4 @@
+import { Predicate } from "effect"
 // Current Session tool presentation grouped by visual family.
 import {
   type Accessor,
@@ -1603,6 +1604,46 @@ function ToolFileAccordion(props: {
   )
 }
 
+export function BackgroundTool(props: ToolProps) {
+  const i18n = useI18n()
+
+  const status = () => {
+    if (props.status === "error") return i18n.t("ui.toolErrorCard.failed")
+
+    if (props.status === "completed") return i18n.t("ui.tool.execute.completed")
+
+    return i18n.t("ui.tool.execute.running")
+  }
+
+  return (
+    <BasicTool
+      icon="mcp"
+      trigger={{
+        title: i18n.t("ui.basicTool.background", { tool: props.tool }),
+        subtitle: status(),
+        args:
+          Predicate.isNumber(props.metadata.duration)
+            ? [i18n.t("ui.basicTool.duration", { duration: props.metadata.duration })]
+            : [],
+      }}
+      status={props.status}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      allowOpenWhilePending
+      defer
+    >
+      <div class="text-13-regular text-v2-text-text-base">
+        {i18n.t("ui.basicTool.arguments")}
+        <pre class="whitespace-pre-wrap break-all">{JSON.stringify(props.input, null, 2)}</pre>
+        <Show when={props.error || props.output}>
+          {i18n.t("ui.tool.execute.output")}
+          <pre class="whitespace-pre-wrap break-all">{props.error || props.output}</pre>
+        </Show>
+      </div>
+    </BasicTool>
+  )
+}
+
 export function ToolDisplay(
   props: ToolProps & {
     id: string
@@ -1642,6 +1683,9 @@ export function ToolDisplay(
     <Show when={!hideQuestion()}>
       <div data-component="tool-part-wrapper" data-timeline-part-id={props.id}>
         <Switch>
+          <Match when={props.metadata.asyncToolCall === true}>
+            <BackgroundTool {...props} />
+          </Match>
           <Match when={stopped()}>
             {(stopped) => (
               <>

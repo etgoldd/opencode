@@ -49,6 +49,21 @@ const setup = Effect.gen(function* () {
 const text = (value: string) => ({ type: "text" as const, text: value })
 
 describe("MCP tools", () => {
+  it.live("exposes only explicitly opted-in tools for background dispatch", () =>
+    Effect.gen(function* () {
+      const server = yield* serve({ era: "legacy", nonBlockingEcho: true })
+      const places = yield* world
+      const place = yield* places.open({
+        servers: { review: remote(server.url, { codemode: false, protocol: "legacy" }) },
+        permission: permissionLayer({ assert: () => Effect.void }),
+      })
+      yield* place.settled("review")
+      yield* place.mcpTool.flush
+      const snapshot = yield* place.tools.snapshot()
+      expect(Array.from(snapshot.nonBlocking ?? [])).toEqual(["review_echo"])
+    }),
+  )
+
   it.live("return what the server produced, in the shape the model reads", () =>
     Effect.gen(function* () {
       const { call, run } = yield* setup

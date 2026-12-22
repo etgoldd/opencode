@@ -8,6 +8,19 @@ import { ConfigModel } from "./model.js"
 import { ConfigPolicy } from "./policy.js"
 
 export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
+  asyncToolCalls: Schema.Union([
+    Schema.Boolean,
+    Schema.Struct({
+      enabled: Schema.Boolean.pipe(optional),
+      startTag: Schema.NonEmptyString.pipe(optional),
+      endTag: Schema.NonEmptyString.pipe(optional),
+    }),
+  ])
+    .pipe(optional)
+    .annotate({
+      description:
+        "Allow inline dispatch of non-blocking tools (default true). Override both delimiters with startTag and endTag.",
+    }),
   portable_shell_scanner: Schema.Boolean.pipe(optional).annotate({
     description: "Deprecated: the built-in shell permission scanner is now always enabled.",
   }),

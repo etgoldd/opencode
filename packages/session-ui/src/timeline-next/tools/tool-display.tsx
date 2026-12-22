@@ -6,6 +6,7 @@ import { GenericTool } from "../../components/basic-tool"
 import { useData } from "../../context"
 import { stoppedShell } from "../../tools/run-machine"
 import {
+  BackgroundTool,
   sessionLink,
   toolDisplayError,
   toolErrorSubtitle,
@@ -118,6 +119,9 @@ export function ToolDisplay(
     <Show when={!hideQuestion()}>
       <div data-component="tool-part-wrapper" data-timeline-part-id={toolProps.id}>
         <Switch>
+          <Match when={toolProps.metadata.asyncToolCall === true}>
+            <BackgroundTool {...toolProps} />
+          </Match>
           <Match when={stopped()}>
             {(stopped) => (
               <Dynamic component={render()} {...toolProps} output={stopped().output} action={codeAction()} />

@@ -158,6 +158,7 @@ export interface NormalizedResult extends Tool.Result {
 }
 
 export interface Snapshot {
+  readonly nonBlocking?: ReadonlySet<string>
   readonly definitions: ReadonlyArray<ToolDefinition>
   readonly codeModeCatalog?: CodeModeCatalog.Inventory
   readonly execute: (input: {
@@ -168,6 +169,7 @@ export interface Snapshot {
     readonly progress?: (update: Tool.Metadata) => Effect.Effect<void>
     /** Completes when the user asks the call to stop; see `Tool.Context.cancel`. */
     readonly cancel?: Effect.Effect<void>
+    readonly background?: boolean
     /** Surviving request definitions, keyed by the names advertised after session context hooks. */
     readonly definitions?: ReadonlyMap<string, ToolDefinition>
   }) => Effect.Effect<NormalizedResult, Tool.Error>
@@ -688,6 +690,11 @@ const layer = Layer.effect(
                 return { tool, inventory, catalog: entry.value, definition: entry.definition }
               })()
           return {
+            nonBlocking: new Set(
+              Array.from(direct)
+                .filter(([, tool]) => tool.options?.nonBlocking)
+                .map(([name]) => name),
+            ),
             ...(codemode === undefined ? {} : { codeModeCatalog: codemode.catalog }),
             definitions: [
               ...Array.from(direct)
