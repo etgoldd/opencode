@@ -206,7 +206,7 @@ const cloneConfig = (config: Mcp.ServerConfig) => structuredClone(config) as Typ
 export interface Interface extends State.Transformable<Editor> {
   readonly servers: () => Effect.Effect<ServerInfo[]>
   readonly add: (server: ServerName | string, config: Mcp.ServerConfig) => Effect.Effect<void>
-  readonly connect: (server: ServerName | string) => Effect.Effect<void, NotFoundError>
+  readonly connect: (server: ServerName | string, options?: { onlyFailed: boolean }) => Effect.Effect<void, NotFoundError>
   readonly disconnect: (server: ServerName | string) => Effect.Effect<void, NotFoundError>
   readonly remove: (server: ServerName | string) => Effect.Effect<void, NotFoundError>
   /**
@@ -1354,11 +1354,13 @@ export const layer = (options?: Options) =>
           overrides.set(name, config)
           yield* state.reload()
         }),
-        connect: Effect.fn("MCP.connect")(function* (server) {
+        connect: Effect.fn("MCP.connect")(function* (server, options) {
           const name = ServerName.make(server)
           yield* transition(
             Effect.gen(function* () {
               const entry = yield* requireServer(name)
+              // Recheck under the lock: a concurrent reconnect or user disconnect wins.
+              if (options?.onlyFailed && entry.phase._tag !== "Failed") return
               yield* restart(entry)
             }).pipe(locks.withLock(name)),
           )

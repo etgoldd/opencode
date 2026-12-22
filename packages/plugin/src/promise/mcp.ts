@@ -13,5 +13,7 @@ export interface MCPEditor {
 
 export interface MCPDomain extends Pick<McpApi, "list"> {
   readonly transform: Transform<MCPEditor>
+  /** Reconnect a failed server in this location, leaving disabled and healthy servers alone. */
+  readonly retryFailed: (server: string) => Promise<void>
   readonly reload: () => Promise<void>
 }

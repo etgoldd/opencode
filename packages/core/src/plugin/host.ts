@@ -475,6 +475,7 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
         return response(mcp.servers())
       },
       reload: mcp.reload,
+      retryFailed: (server) => mcp.connect(server, { onlyFailed: true }).pipe(Effect.ignore),
       transform: (callback) =>
         mcp.transform((editor) => {
           callback({

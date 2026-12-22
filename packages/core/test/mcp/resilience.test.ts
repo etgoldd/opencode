@@ -21,6 +21,46 @@ const open = (fake: ReturnType<typeof fakeStdio>) =>
 const echo = (place: Place) => place.mcp.callTool({ server: "fixture", name: "echo" })
 
 describe("MCP reconnect", () => {
+  it.live("recovers a failed parent after opening its child, without restarting other locations", () =>
+    Effect.gen(function* () {
+      const places = yield* world
+      const server = yield* serve({ era: "legacy", nonBlockingEcho: true })
+      const openLocation = (directory: string) =>
+        places.open({
+          directory,
+          servers: {
+            review: remote(server.url, {
+              protocol: "legacy",
+              codemode: false,
+              pool: false,
+              headers: { "X-Review-Directory": encodeURIComponent(directory) },
+            }),
+          },
+        })
+      const [parentDir, childDir] = DIRECTORIES
+      const child = yield* openLocation(childDir)
+      expect((yield* child.settled("review")).status).toBe("connected")
+      const restore = server.intercept((request) =>
+        request.headers.get("X-Review-Directory") === encodeURIComponent(parentDir)
+          ? new Response(null, { status: 404 })
+          : undefined,
+      )
+      const parent = yield* openLocation(parentDir)
+      expect((yield* parent.settled("review")).status).toBe("failed")
+      restore()
+      const retry = parent.mcp.connect("review", { onlyFailed: true })
+      yield* retry
+      expect((yield* parent.settled("review")).status).toBe("connected")
+      const count = server.seen.initializations
+      yield* retry
+      expect(server.seen.initializations).toBe(count)
+      expect((yield* child.status("review"))?.status).toBe("connected")
+      yield* parent.mcp.disconnect("review")
+      yield* retry
+      expect((yield* parent.status("review"))?.status).toBe("disabled")
+    }),
+  )
+
   it.effect("caps reconnect backoff at ten seconds without limiting attempts", () =>
     Effect.sync(() => {
       const retry = Array.from({ length: 8 }, (_, index) => index).reduce<McpResilience.Retry | undefined>(

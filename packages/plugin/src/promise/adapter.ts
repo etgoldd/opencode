@@ -548,6 +548,7 @@ export function fromPromise(plugin: Plugin) {
             list: adaptApiMethod(McpEndpoints["mcp.list"], host.mcp.list),
             transform: transform(host.mcp),
             reload: () => run(host.mcp.reload()),
+            retryFailed: (server) => run(host.mcp.retryFailed(server)),
           },
           permission: {
             hook: (name, callback) =>
