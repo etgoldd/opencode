@@ -128,6 +128,7 @@ export const layer = Layer.effect(
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       const result = yield* SessionRunner.Service.use((runner) =>
         runner.drain({
+          wake,
           sessionID,
           at,
           promotable,

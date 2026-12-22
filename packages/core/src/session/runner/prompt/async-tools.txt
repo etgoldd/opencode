@@ -6,6 +6,6 @@ ${START_TAG}action_name {"key":"value"}${END_TAG}
 
 OpenCode replaces each block with an expandable tool summary showing arguments, status and any result. Only emit blocks you intend to run, even in examples or code fences.
 
-Continue immediately after the closing tag. Consecutive actions are allowed. You receive no automatic result. Use the service's lookup tool for confirmation or errors.
+Continue immediately after the closing tag. Consecutive actions are allowed. Success is silent unless the tool documents a notification. Failures arrive as chat interruptions. Inspect the error before retrying.
 
 ${OPENCODE_ASYNC_ACTIONS}

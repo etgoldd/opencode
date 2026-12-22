@@ -47,6 +47,7 @@ export const Outcome = Data.taggedEnum<Outcome>()
 
 interface Input {
   readonly analytics?: Attempt
+  readonly backgroundFailure?: (call: ToolCall, message: string, position: number) => Effect.Effect<void>
   readonly isLocationClosed: () => boolean
   /** Why the execution is being interrupted, once it is: `"user"` when someone stopped it. */
   readonly interruption?: () => "user" | "shutdown" | undefined
@@ -151,6 +152,12 @@ export const make = Effect.gen(function* () {
 
     const protocol = input.prepared.request.toolChoice?.type === "none" ? undefined : input.prepared.asyncTools
     const parsers = new Map<string, ReturnType<typeof AsyncTools.parser>>()
+    let actions = 0
+    const failBackground = Effect.fnUntraced(function* (call: ToolCall, position: number, error: SessionError.Error) {
+      if (!(yield* publisher.failTool(call.id, error))) return
+      if (error.type === "aborted" || input.isLocationClosed() || input.interruption?.()) return
+      if (input.backgroundFailure) yield* input.backgroundFailure(call, error.message, position)
+    })
     const emit = Effect.fnUntraced(function* (id: string, parts: AsyncTools.Part[]) {
       for (const part of parts) {
         if (part.type === "text") {
@@ -165,21 +172,21 @@ export const make = Effect.gen(function* () {
           name: part.name,
           input: part.input,
         }
+        const position = ++actions
         yield* publisher.background(call, part.source)
         if (part.error) {
-          yield* publisher.failTool(call.id, { type: "tool.input-json", message: part.error })
+          yield* failBackground(call, position, { type: "tool.input-json", message: part.error })
         } else {
           // Location lifetime, independent of this model step. Never join these in toolRuns.
           yield* Effect.uninterruptibleMask((restore) =>
             restore(executeTool(call, makeCancel(), true).pipe(Effect.flatMap(toolOutput.truncate))).pipe(
               Effect.matchCauseEffect({
                 onFailure: (cause) =>
-                  publisher
-                    .failTool(
-                      call.id,
-                      Cause.hasInterrupts(cause) ? TOOLS_INTERRUPTED : toSessionError(Cause.squash(cause)),
-                    )
-                    .pipe(Effect.asVoid),
+                  failBackground(
+                    call,
+                    position,
+                    Cause.hasInterrupts(cause) ? TOOLS_INTERRUPTED : toSessionError(Cause.squash(cause)),
+                  ),
                 onSuccess: (result) => publisher.toolExecution(call.id, call.name, result),
               }),
             ),

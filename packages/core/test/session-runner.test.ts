@@ -496,7 +496,7 @@ const layer = Layer.unwrap(
           stopReason: ((reason: "user") => Effect.Effect<void>) | undefined,
         ): Effect.Effect<void, SessionRunner.RunError> {
           return sessionRunner
-            .drain({ sessionID, at, stopReason })
+            .drain({ sessionID, at, stopReason, wake: coordinator.wake })
             .pipe(
               Effect.flatMap((result) =>
                 result._tag === "Complete" ? Effect.void : drain(sessionID, result.at, stopReason),
@@ -1167,6 +1167,51 @@ describe("SessionRunnerLLM", () => {
     expect(s.executions).toEqual([])
     const answer = (yield* s.messages).find((m) => m.type === "assistant")
     expect(answer?.content.map((part) => part.type)).toEqual(["reasoning", "text"])
+  })
+
+  scenario("malformed inline arguments steer the next step without executing the tool", function* (s) {
+    const registry = yield* Tool.Service
+    yield* registry.transform((editor) =>
+      editor.update("echo", (tool) => {
+        tool.options = { ...tool.options, nonBlocking: true }
+      }),
+    )
+    yield* s.llm.push(
+      TestLLM.text("[[async-toolcall]]echo [][[/async-toolcall]]Still streaming", "invalid"),
+      TestLLM.text("Recovered", "recovery"),
+    )
+    yield* s.runPrompt("Dispatch")
+    yield* (yield* SessionExecution.Service).awaitIdle(sessionID)
+    expect(s.requests).toHaveLength(2)
+    expect(s.executions).toEqual([])
+    expect(JSON.stringify(s.requests[1]?.messages)).toContain("Still streaming")
+    expect(JSON.stringify(s.requests[1]?.messages.at(-1))).toContain("Invalid background action arguments")
+  })
+
+  scenario("a failed inline action wakes the same session after idle", function* (s) {
+    const registry = yield* Tool.Service
+    yield* registry.transform((editor) =>
+      editor.update("defect", (tool) => {
+        tool.options = { ...tool.options, nonBlocking: true }
+      }),
+    )
+    const gate = yield* s.blockTools()
+    yield* s.llm.push(
+      TestLLM.text("[[async-toolcall]]defect {}[[/async-toolcall]]Done", "dispatch"),
+      TestLLM.text("Recovered", "recovery"),
+    )
+    yield* s.runPrompt("Dispatch")
+    yield* gate.started
+    expect(s.requests).toHaveLength(1)
+    const next = yield* s.llm.gate()
+    yield* gate.release
+    yield* next.started
+    const message = JSON.stringify(s.requests[1]?.messages.at(-1))
+    expect(message).toContain("Background action failed")
+    expect(message).toContain("unexpected tool defect")
+    yield* next.release
+    yield* (yield* SessionExecution.Service).awaitIdle(sessionID)
+    expect(s.requests).toHaveLength(2)
   })
 
   scenario("inline actions keep streaming and their results never enter the next request", function* (s) {

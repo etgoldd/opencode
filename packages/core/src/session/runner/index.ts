@@ -49,6 +49,8 @@ export interface Interface {
   /** Drains eligible durable work, returning transient state when execution must continue at a new Location. */
   readonly drain: (input: {
     readonly sessionID: SessionSchema.ID
+    /** Wake the owning coordinator if a background action fails after this drain exits. */
+    readonly wake?: (id: SessionSchema.ID) => Effect.Effect<void>
     /** Where this drain picks up; defaults to unforced fresh work. */
     readonly at?: Position
     /** "steer" settles the active intent without promoting queued next-turn work. */

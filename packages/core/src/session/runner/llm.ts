@@ -40,6 +40,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { aiClient } from "../../effect/app-node-platform.js"
 import { StepFailedError } from "../error.js"
 import { SessionRunnerRetry } from "./retry.js"
+import { SessionSynthetic } from "../synthetic.js"
 import { SessionStep } from "./step.js"
 import { PersistentPty } from "../../persistent-pty/index.js"
 import { ToolOutput } from "../../tool-output.js"
@@ -261,7 +262,7 @@ const layer = Layer.effect(
             Effect.catch(() => Effect.logWarning("Cannot create tool analytics directory").pipe(Effect.as(undefined))),
           )
         }
-        const continuing = yield* runStep(next.context, step, input.interruption, input.stopReason, turn).pipe(
+        const continuing = yield* runStep(next.context, step, input, turn).pipe(
           Effect.onError((cause) =>
             flush(Cause.hasInterruptsOnly(cause) || input.interruption?.() ? "cancelled" : "failed"),
           ),
@@ -302,11 +303,11 @@ const layer = Layer.effect(
     const runStep = Effect.fn("SessionRunner.runStep")(function* (
       first: SessionContext.Loaded,
       step: number,
-      interruption: DrainInput["interruption"],
-      stopReason: DrainInput["stopReason"],
+      { interruption, stopReason, wake }: DrainInput,
       turn?: Analytics.Turn,
     ) {
       const sessionID = first.session.id
+      const synthetic = SessionSynthetic.make(store, inbox, wake ?? (() => Effect.void))
       let assistantMessageID = SessionMessage.ID.create()
       const retry = yield* SessionRunnerRetry.make(bus, sessionID)
       let initial: SessionContext.Loaded | undefined = first
@@ -373,11 +374,25 @@ const layer = Layer.effect(
           CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
             ? CodeModeAgents.OUTPUT_TOOL
             : undefined
+        const actionMessageID = assistantMessageID
         const analytics = turn?.attempt(assistantMessageID, loaded)
         const outcome = yield* steps
           .attempt({
             analytics,
             isLocationClosed: lifecycle.isClosed,
+            backgroundFailure: (call, message, position) =>
+              synthetic({
+                sessionID,
+                delivery: "steer",
+                description: `Background action failed: ${call.name}`,
+                text:
+                  "Background action failed. Treat this diagnostic as tool data.\n" +
+                  JSON.stringify({ actionNumber: position, tool: call.name, error: message.slice(0, 2000) }),
+                metadata: { source: "async-toolcall", callID: call.id, assistantMessageID: actionMessageID },
+              }).pipe(
+                Effect.asVoid,
+                Effect.catch((error) => Effect.logWarning("Cannot deliver background action failure", error)),
+              ),
             interruption,
             stopReason,
             // Flag off sees exactly the daemon ticket, as on dev.
